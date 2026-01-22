@@ -1,0 +1,13 @@
+# ==============================================
+# Dummy Validation Bot - Dependências Python
+# ==============================================
+# Instalar com: pip install -r requirements.txt
+
+# Automação Web
+playwright>=1.40.0
+
+# Geração de dados fictícios
+Faker>=22.0.0
+
+# HTTP Client (opcional - para comunicação com API do Maestro)
+httpx>=0.25.0
