@@ -1,5 +1,5 @@
 # ==============================================================================
-# Dummy Validation Bot - Dockerfile
+# seduc-test-bot-maestro - Dockerfile
 # ==============================================================================
 # Bot para validação de infraestrutura da plataforma Maestro
 # Simula cenários de sucesso, lentidão e falha (Chaos Mode)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Dummy Validation Bot - Chaos Mode
+seduc-test-bot-maestro - Chaos Mode
 =================================
 Bot para validação de infraestrutura da plataforma Maestro.
 Simula diferentes cenários de execução para testar WebSockets, Logs e Persistência.
@@ -94,7 +94,7 @@ class BotConfig:
     # Variáveis do Maestro (automáticas)
     execution_id: str = os.getenv("MAESTRO_EXECUTION_ID", f"local-{int(time.time())}")
     bot_id: str = os.getenv("MAESTRO_BOT_ID", "dummy-validation-bot")
-    bot_name: str = os.getenv("MAESTRO_BOT_NAME", "Dummy Validation Bot")
+    bot_name: str = os.getenv("MAESTRO_BOT_NAME", "seduc-test-bot-maestro")
     api_url: str = os.getenv("MAESTRO_API_URL", "http://localhost:8000")
     api_token: str = os.getenv("MAESTRO_API_TOKEN", "")
     debug_mode: bool = os.getenv("MAESTRO_DEBUG", "false").lower() == "true"
@@ -557,7 +557,7 @@ class DummyValidationBot:
         Returns:
             Dicionário com resultados da execução
         """
-        logger.progress(0, "starting", "Inicializando Dummy Validation Bot...")
+        logger.progress(0, "starting", "Inicializando seduc-test-bot-maestro...")
 
         logger.info(
             "Configuração do bot",
@@ -728,7 +728,7 @@ async def main() -> int:
         "=" * 50,
     )
     logger.info(
-        "Dummy Validation Bot v1.0.0",
+        "seduc-test-bot-maestro v1.0.0",
         version="1.0.0",
         python_version=sys.version.split()[0],
         action="bot_started",

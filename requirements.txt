@@ -1,5 +1,5 @@
 # ==============================================
-# Dummy Validation Bot - Dependências Python
+# seduc-test-bot-maestro - Dependências Python
 # ==============================================
 # Instalar com: pip install -r requirements.txt
 

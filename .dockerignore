@@ -1,5 +1,5 @@
 # ==============================================================================
-# .dockerignore - Dummy Validation Bot
+# .dockerignore - seduc-test-bot-maestro
 # ==============================================================================
 # Arquivos e diretórios ignorados durante o build do Docker
 
