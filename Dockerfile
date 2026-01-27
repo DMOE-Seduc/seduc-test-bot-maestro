@@ -84,6 +84,7 @@ WORKDIR /app
 # Copiar código do bot
 COPY __manifest__.py .
 COPY main.py .
+COPY maestro_output.py .
 
 # Criar diretório de output
 RUN mkdir -p /app/output

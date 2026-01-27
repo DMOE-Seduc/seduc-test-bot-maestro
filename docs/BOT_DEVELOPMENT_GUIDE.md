@@ -14,6 +14,7 @@ Este documento descreve a arquitetura e os requisitos para criar bots RPA compat
 6. [Manifesto do Bot (__manifest__.py)](#6-manifesto-do-bot-__manifest__py)
 7. [Exemplos Completos](#7-exemplos-completos)
 8. [Checklist de Desenvolvimento](#8-checklist-de-desenvolvimento)
+9. [Padrões de Output e Persistência de Dados](#9-padrões-de-output-e-persistência-de-dados)
 
 ---
 
@@ -1055,11 +1056,267 @@ docker logs test-bot
 
 ---
 
+## 9. Padrões de Output e Persistência de Dados
+
+O Maestro diferencia dois tipos de saídas: **logs técnicos** (para debug e troubleshooting) e **outputs de negócio** (dados estruturados para dashboards e relatórios).
+
+### 9.1 Logs vs Outputs: Entenda a Diferença
+
+| Aspecto | Log Técnico | Output de Negócio |
+|---------|-------------|-------------------|
+| **Propósito** | Debug, rastreio, troubleshooting | Resultados, métricas, BI |
+| **Exemplo** | "Conectando ao banco..." | "PDF #123 baixado: R$ 1.500,00" |
+| **Formato** | Texto livre ou JSON | Estruturado (campos fixos + payload) |
+| **Público** | Desenvolvedores, DevOps | Gestores, Analistas |
+| **Método** | `logger.info("...")` | `output.registrar(...)` |
+| **Retenção** | Temporária (dias) | Permanente (meses/anos) |
+| **Visualização** | Aba "Logs" | Aba "Outputs" |
+
+### 9.2 Quando Usar Cada Um
+
+**Use `logger.info()` para:**
+- Início/fim de etapas técnicas
+- Conexões, timeouts, retries
+- Debug de fluxo
+- Mensagens para desenvolvedores
+
+**Use `output.registrar()` para:**
+- Cada item processado (PDF, nota, matrícula)
+- Valores extraídos (R$, quantidades)
+- Status de negócio (aprovado, rejeitado)
+- Dados para dashboards/relatórios
+
+### 9.3 Sucesso Técnico vs Sucesso de Negócio
+
+| Cenário | Exit Code | Output Status |
+|---------|-----------|---------------|
+| Bot executou, processou 100 PDFs | 0 (sucesso) | 100x sucesso |
+| Bot executou, 5 PDFs falharam | 0 (sucesso) | 95x sucesso, 5x erro |
+| Bot crashou por erro de código | 1 (erro) | N/A |
+| Bot executou, nenhum PDF encontrado | 0 (sucesso) | 0 outputs |
+
+**Regra:** O bot retorna `exit code 0` se completou sua lógica, mesmo que itens individuais tenham falhado.
+
+### 9.4 Classe MaestroOutputManager
+
+Use esta classe no seu bot para registrar outputs de negócio:
+
+```python
+import httpx
+import logging
+
+logger = logging.getLogger(__name__)
+
+
+class MaestroOutputManager:
+    """Gerenciador de outputs de negócio para bots Maestro."""
+
+    def __init__(self, api_url: str, token: str, execution_id: str):
+        self.api_url = api_url
+        self.execution_id = execution_id
+        self.headers = {"Authorization": f"Bearer {token}"}
+        self._buffer = []
+        self._stats = {"sucesso": 0, "erro": 0, "ignorado": 0, "parcial": 0}
+
+    def registrar(
+        self,
+        item_type: str,
+        status: str = "sucesso",
+        item_id: str = None,
+        mensagem: str = None,
+        payload: dict = None,
+        valor: float = None
+    ):
+        """
+        Registra um item processado.
+
+        Args:
+            item_type: Tipo do item ("pdf", "nota_fiscal", "matricula", etc)
+            status: "sucesso", "erro", "ignorado", "parcial"
+            item_id: Identificador externo (CNPJ, protocolo, número)
+            mensagem: Mensagem descritiva curta (max 500 chars)
+            payload: Dados específicos em dict (será salvo como JSON)
+            valor: Valor numérico para agregações (soma, média)
+
+        Exemplo:
+            output.registrar(
+                item_type="pdf",
+                status="sucesso",
+                item_id="2024/001234",
+                payload={"paginas": 5, "tamanho_kb": 1024},
+                valor=1500.00
+            )
+        """
+        output = {
+            "item_type": item_type,
+            "status": status,
+            "item_id": item_id,
+            "mensagem": mensagem,
+            "payload": payload,
+            "valor_numerico": valor
+        }
+        self._buffer.append(output)
+        self._stats[status] = self._stats.get(status, 0) + 1
+
+        # Flush automático a cada 50 itens
+        if len(self._buffer) >= 50:
+            self.flush()
+
+    def flush(self):
+        """Envia buffer para a API."""
+        if not self._buffer:
+            return
+
+        try:
+            response = httpx.post(
+                f"{self.api_url}/api/executions/{self.execution_id}/outputs/batch",
+                headers=self.headers,
+                json={"outputs": self._buffer},
+                timeout=30
+            )
+            response.raise_for_status()
+            self._buffer = []
+        except Exception as e:
+            logger.warning(f"Falha ao enviar outputs: {e}")
+
+    def get_stats(self) -> dict:
+        """Retorna estatísticas locais."""
+        return self._stats.copy()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.flush()
+```
+
+### 9.5 Exemplo de Uso no Bot
+
+```python
+import os
+import sys
+from config import BotConfig
+from maestro_output import MaestroOutputManager
+from logger import MaestroLogger
+
+config = BotConfig()
+logger = MaestroLogger(min_level="DEBUG" if config.debug_mode else "INFO")
+
+# Inicializa gerenciador de outputs
+output_manager = MaestroOutputManager(
+    api_url=config.api_url,
+    token=config.api_token,
+    execution_id=config.execution_id
+)
+
+def processar_pdfs(pdfs: list):
+    """Processa lista de PDFs."""
+    for pdf in pdfs:
+        logger.info(f"Processando PDF: {pdf.numero}")  # Log técnico
+
+        try:
+            resultado = baixar_e_processar(pdf)
+
+            # Output de negócio - SUCESSO
+            output_manager.registrar(
+                item_type="pdf",
+                status="sucesso",
+                item_id=pdf.numero,
+                payload={
+                    "tamanho_kb": resultado.size,
+                    "paginas": resultado.pages,
+                    "origem": pdf.fonte
+                },
+                valor=resultado.valor_documento
+            )
+
+        except DuplicadoError:
+            # Output de negócio - IGNORADO
+            output_manager.registrar(
+                item_type="pdf",
+                status="ignorado",
+                item_id=pdf.numero,
+                mensagem="PDF já processado anteriormente"
+            )
+
+        except ProcessamentoError as e:
+            logger.error(f"Erro ao processar {pdf.numero}: {e}")  # Log técnico
+
+            # Output de negócio - ERRO
+            output_manager.registrar(
+                item_type="pdf",
+                status="erro",
+                item_id=pdf.numero,
+                mensagem=str(e)[:500]  # Trunca se necessário
+            )
+
+def main():
+    logger.info("Bot iniciado")
+
+    try:
+        pdfs = buscar_pdfs_pendentes()
+        logger.info(f"Encontrados {len(pdfs)} PDFs para processar")
+
+        processar_pdfs(pdfs)
+
+        # Garante envio final dos outputs
+        output_manager.flush()
+
+        # Log das estatísticas
+        stats = output_manager.get_stats()
+        logger.info(f"Processamento concluído: {stats}")
+
+        sys.exit(0)
+
+    except Exception as e:
+        logger.critical(f"Erro fatal: {e}")
+        output_manager.flush()  # Tenta salvar outputs antes de sair
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()
+```
+
+### 9.6 Estrutura do Output
+
+Cada output registrado contém:
+
+| Campo | Tipo | Obrigatório | Descrição |
+|-------|------|-------------|-----------|
+| `item_type` | string | Sim | Tipo do item (ex: "pdf", "nota_fiscal") |
+| `status` | enum | Sim | sucesso, erro, ignorado, parcial |
+| `item_id` | string | Não | Identificador externo do item |
+| `mensagem` | string | Não | Mensagem curta (max 500 chars) |
+| `payload` | JSON | Não | Dados específicos do bot |
+| `valor_numerico` | float | Não | Valor para agregação |
+
+### 9.7 Visualização no Frontend
+
+Os outputs são exibidos na aba "Outputs" da página de detalhes do bot, com:
+
+- **Cards de estatísticas**: Total, Sucesso, Erro, Ignorado, Valor Total
+- **Gráficos**: Distribuição por status, evolução diária
+- **Tabela de registros**: Com filtros por execução, tipo, status, data
+- **Exportação**: Download em CSV/JSON
+
+### 9.8 Boas Práticas
+
+1. **Seja consistente com `item_type`**: Use nomes descritivos e padronizados
+2. **Use `item_id` para rastreabilidade**: Facilita buscar itens específicos
+3. **Limite `mensagem` a informações essenciais**: Detalhes vão no `payload`
+4. **Use `valor_numerico` para métricas**: Permite somas e médias no dashboard
+5. **Faça `flush()` antes de encerrar**: Garante que todos outputs sejam salvos
+6. **Trate erros individualmente**: Não pare o bot por um item com erro
+
+---
+
 ## Referências
 
 - [Modelo Bot](../backend/app/models/bot.py)
 - [Modelo Execution](../backend/app/models/execution.py)
+- [Modelo ExecutionOutput](../backend/app/models/execution.py)
 - [API de Bots](../backend/app/routers/bots.py)
+- [API de Execuções](../backend/app/routers/executions.py)
 - [API Contract](./API_CONTRACT.md)
 - [Docker Best Practices](https://docs.docker.com/develop/develop-images/dockerfile_best-practices/)
 

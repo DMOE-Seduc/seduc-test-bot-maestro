@@ -36,6 +36,8 @@ from typing import Any
 from faker import Faker
 from playwright.async_api import async_playwright, Browser, Page, BrowserContext
 
+from maestro_output import MaestroOutputManager
+
 
 # ============================================================================
 # CONFIGURAÇÕES E CONSTANTES
@@ -313,6 +315,12 @@ class DummyValidationBot:
         self.data_generator = FakeDataGenerator()
         self.browser: Browser | None = None
         self.context: BrowserContext | None = None
+        self.output_manager = MaestroOutputManager(
+            api_url=config.api_url,
+            token=config.api_token,
+            execution_id=config.execution_id,
+            fallback_dir=config.output_dir
+        )
         self.results: dict[str, Any] = {
             "execution_id": config.execution_id,
             "bot_id": config.bot_id,
@@ -506,6 +514,16 @@ class DummyValidationBot:
 
             visit_result["data"] = fake_data
 
+            # Registra cada item extraido como output de negocio
+            for item in fake_data:
+                self.output_manager.registrar(
+                    item_type="produto" if site["type"] == "ecommerce" else "link",
+                    status="sucesso",
+                    item_id=item.get("id"),
+                    payload={"source": site_name, "name": item.get("name") or item.get("title")},
+                    valor=item.get("price")
+                )
+
             # *** PERFIL FAILURE: simula erro aleatório ***
             if self.profile == ExecutionProfile.FAILURE:
                 # 50% de chance de erro em cada site
@@ -521,6 +539,16 @@ class DummyValidationBot:
             # Sucesso
             visit_result["status"] = "success"
 
+            # Registra output de negocio para o site
+            self.output_manager.registrar(
+                item_type="site",
+                status="sucesso",
+                item_id=site_name,
+                mensagem=f"Site visitado: {len(fake_data)} itens extraidos",
+                payload={"url": site_url, "items": len(fake_data), "screenshot": visit_result.get("screenshot")},
+                valor=float(len(fake_data))
+            )
+
             logger.progress(
                 progress_base + progress_per_site,
                 "processing",
@@ -535,11 +563,28 @@ class DummyValidationBot:
         except InterruptedError:
             visit_result["status"] = "cancelled"
             visit_result["error"] = "Execução cancelada pelo usuário"
+
+            # Registra output de negocio para cancelamento
+            self.output_manager.registrar(
+                item_type="site",
+                status="ignorado",
+                item_id=site_name,
+                mensagem="Visita cancelada pelo usuario"
+            )
             raise
 
         except Exception as e:
             visit_result["status"] = "error"
             visit_result["error"] = str(e)
+
+            # Registra output de negocio para erro
+            self.output_manager.registrar(
+                item_type="site",
+                status="erro",
+                item_id=site_name,
+                mensagem=str(e)[:500],
+                payload={"url": site_url, "error_type": type(e).__name__}
+            )
 
             logger.error(
                 f"Erro ao processar {site_name}: {str(e)}",
@@ -632,6 +677,11 @@ class DummyValidationBot:
 
             logger.progress(90, "finalizing", "Gerando artefatos de saída...")
 
+            # Flush de outputs de negocio
+            self.output_manager.flush()
+            output_stats = self.output_manager.get_stats()
+            logger.info("Estatisticas de outputs", stats=output_stats)
+
             # Salva artefatos
             await self._save_artifacts()
 
@@ -664,6 +714,13 @@ class DummyValidationBot:
             self.results["metrics"]["total_items_extracted"] = len(self.results["data_extracted"])
             self.results["metrics"]["total_sites_visited"] = len(self.results["sites_visited"])
             self.results["metrics"]["total_screenshots"] = len(self.results["screenshots"])
+
+            # Flush final de outputs e adiciona stats ao resultado
+            self.results["metrics"]["business_outputs"] = self.output_manager.get_stats()
+            try:
+                self.output_manager.flush()
+            except Exception as e:
+                logger.warning(f"Erro no flush final: {e}")
 
             # Log final com resumo
             duration = round(time.time() - logger.start_time, 2)
